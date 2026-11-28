@@ -102,6 +102,19 @@ struct ClaudeLoginRenewalTests {
         #expect(ClaudeCredentialStore.keychainAccount(["USER": "a b"]) == "claude-code-user")
     }
 
+    @Test func fileLoginWrittenOverSSHSupersedesAnOlderKeychainEntry() {
+        func credential(expiresAt: Date?) -> ClaudeCredentialStore.Credential {
+            .init(accessToken: "token", refreshToken: nil, expiresAt: expiresAt, scopes: [], plan: nil)
+        }
+        let older = credential(expiresAt: now.addingTimeInterval(-3600))
+        let newer = credential(expiresAt: now.addingTimeInterval(3600))
+
+        #expect(ClaudeCredentialStore.fileSupersedes(keychain: older, file: newer))
+        #expect(!ClaudeCredentialStore.fileSupersedes(keychain: newer, file: older))
+        #expect(!ClaudeCredentialStore.fileSupersedes(keychain: newer, file: newer))
+        #expect(!ClaudeCredentialStore.fileSupersedes(keychain: older, file: credential(expiresAt: nil)))
+    }
+
     private func store(_ directory: URL) -> ClaudeCredentialStore {
         let now = now
         return ClaudeCredentialStore(configDirectory: directory, keychain: nil, session: StubServer.session, now: { now })

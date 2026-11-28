@@ -192,16 +192,25 @@ struct ClaudeCredentialStore: Sendable {
         let credential: Credential
     }
 
-    /// Keychain first, then the file: the order Claude Code reads them in on macOS.
+    /// Whichever copy expires later. Claude Code writes a login to the file when it cannot reach the
+    /// keychain (over SSH), leaving a dead keychain entry beside a live file.
     private func load() throws -> Stored {
-        if let keychain, let data = keychain.read(), let stored = Self.stored(data, at: .keychain(keychain)) {
-            return stored
+        let fileURL = configDirectory.appendingPathComponent(".credentials.json")
+        let file = (try? Data(contentsOf: fileURL)).flatMap { Self.stored($0, at: .file(fileURL)) }
+        let keychained = keychain.flatMap { item in item.read().flatMap { Self.stored($0, at: .keychain(item)) } }
+        guard let keychained else {
+            guard let file else { throw UsageError.missingCredentials }
+            return file
         }
-        let file = configDirectory.appendingPathComponent(".credentials.json")
-        if let data = try? Data(contentsOf: file), let stored = Self.stored(data, at: .file(file)) {
-            return stored
+        guard let file, Self.fileSupersedes(keychain: keychained.credential, file: file.credential) else {
+            return keychained
         }
-        throw UsageError.missingCredentials
+        return file
+    }
+
+    /// The keychain copy wins a tie: it is the one Claude Code reads first on macOS.
+    static func fileSupersedes(keychain: Credential, file: Credential) -> Bool {
+        (file.expiresAt ?? .distantPast) > (keychain.expiresAt ?? .distantPast)
     }
 
     private static func stored(_ data: Data, at location: Location) -> Stored? {
