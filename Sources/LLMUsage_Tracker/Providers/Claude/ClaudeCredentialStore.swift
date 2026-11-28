@@ -164,13 +164,9 @@ struct ClaudeCredentialStore: Sendable {
         else { return nil }
 
         let subscription = (oauth["subscriptionType"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tier = oauth["rateLimitTier"] as? String
-        let basePlan = subscription.flatMap { $0.isEmpty ? nil : $0.capitalized }
-        let multiplier = tier.flatMap { value -> String? in
-            guard let range = value.range(of: #"\d+x"#, options: .regularExpression) else { return nil }
-            return String(value[range])
-        }
-        let plan = [basePlan, multiplier].compactMap { $0 }.joined(separator: " ")
+        // The 20x tier of a max subscription is sold as Ultra; the 5x tier is plain Max.
+        let isUltra = subscription == "max" && (oauth["rateLimitTier"] as? String)?.hasSuffix("_20x") == true
+        let plan = isUltra ? "Ultra" : (subscription ?? "").capitalized
         let refreshToken = (oauth["refreshToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Credential(
             accessToken: token,

@@ -18,7 +18,7 @@ struct ClaudeLoginRenewalTests {
         let usage = try await ClaudeProvider(session: StubServer.session, credentials: store(directory)).fetchUsage()
 
         #expect(usage.lines.map(\.percent) == [12])
-        #expect(usage.plan == "Max 20x")
+        #expect(usage.plan == "Ultra")
         let requests = calls()
         #expect(requests.compactMap(\.url?.host) == ["platform.claude.com", "api.anthropic.com"])
         let grant = try #require(try JSONSerialization.jsonObject(with: requests[0].bodyData) as? [String: Any])

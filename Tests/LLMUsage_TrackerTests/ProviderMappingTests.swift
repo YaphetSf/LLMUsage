@@ -201,9 +201,9 @@ import Testing
       "seven_day":{"utilization":42,"resets_at":"2026-08-30T12:00:00.000Z"},
       "seven_day_sonnet":null
     }
-    """#.utf8), plan: "Max 20x")
+    """#.utf8), plan: "Ultra")
 
-    #expect(usage.plan == "Max 20x")
+    #expect(usage.plan == "Ultra")
     #expect(usage.lines.map(\.label) == ["Session", "Weekly"])
     #expect(usage.lines.map(\.percent) == [7, 42])
     #expect(usage.lines.allSatisfy { $0.resetsAt != nil })

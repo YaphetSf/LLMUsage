@@ -10,7 +10,7 @@ struct UsageExportTests {
     @Test func successAndFailureSnapshotsKeepTheirWireShape() throws {
         let reset = now.addingTimeInterval(3600)
         let snapshots = [
-            ProviderSnapshot(id: "claude", displayName: "Claude", result: .success(Usage(plan: "Max 20x", lines: [
+            ProviderSnapshot(id: "claude", displayName: "Claude", result: .success(Usage(plan: "Ultra", lines: [
                 MetricLine(label: "Session", percent: 37, resetsAt: reset, windowIsActive: true),
                 MetricLine(label: "Credits", text: "$4.20"),
             ]))),
@@ -26,7 +26,7 @@ struct UsageExportTests {
 
         let claude = providers[0]
         #expect(claude["name"] as? String == "Claude")
-        #expect(claude["plan"] as? String == "Max 20x")
+        #expect(claude["plan"] as? String == "Ultra")
         #expect(claude["error"] == nil)
         let lines = try #require(claude["lines"] as? [[String: Any]])
         #expect(lines[0]["label"] as? String == "Session")
