@@ -11,6 +11,10 @@ public enum WarmUpClient: String, Codable, CaseIterable, Identifiable, Sendable,
         }
     }
     public var providerID: String { self == .glm ? "zai" : rawValue }
+    /// A client is warmed only while its provider is switched on in the menu bar.
+    public static func available(disabledProviders: Set<String>) -> Set<WarmUpClient> {
+        Set(allCases.filter { !disabledProviders.contains($0.providerID) })
+    }
     public static func < (lhs: Self, rhs: Self) -> Bool {
         allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
     }
@@ -58,6 +62,13 @@ public struct WarmUpSchedule: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var isActive: Bool { enabled && !weekdays.isEmpty && !clients.isEmpty }
+
+    /// The schedule as it runs while only `available` clients are switched on.
+    public func restricted(to available: Set<WarmUpClient>) -> WarmUpSchedule {
+        var schedule = self
+        schedule.clients.formIntersection(available)
+        return schedule
+    }
     public var time: DateComponents { DateComponents(hour: hour, minute: minute) }
 
     public var timeTitle: String {
@@ -93,10 +104,17 @@ public struct WarmUpConfiguration: Codable, Equatable, Sendable {
         set { clients[client.rawValue] = newValue }
     }
 
-    /// The schedules that can actually fire this client. An enabled schedule is the whole
-    /// switch: there is no second one above it.
+    /// The schedules that can fire this client, before switched-off providers are left out.
     public func schedules(for client: WarmUpClient) -> [WarmUpSchedule] {
         schedules.filter { $0.isActive && $0.clients.contains(client) }
+    }
+
+    /// The timetable as it runs. Switched-off clients stay in their schedules, so switching
+    /// one back on restores them as they were.
+    public func restricted(to available: Set<WarmUpClient>) -> WarmUpConfiguration {
+        var configuration = self
+        configuration.schedules = schedules.map { $0.restricted(to: available) }
+        return configuration
     }
 }
 
@@ -178,6 +196,9 @@ public enum WarmUpStore {
     }
     public static func saveConfiguration(_ configuration: WarmUpConfiguration) {
         save(configuration, key: configurationKey, notification: configurationChanged)
+    }
+    public static func availableClients() -> Set<WarmUpClient> {
+        WarmUpClient.available(disabledProviders: AppPreferences.disabledProviderIDs)
     }
     public static func loadState() -> WarmUpState {
         decode(WarmUpState.self, key: stateKey) ?? WarmUpState()

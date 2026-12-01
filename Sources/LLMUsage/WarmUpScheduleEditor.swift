@@ -6,11 +6,14 @@ struct WarmUpScheduleEditor: View {
     @State private var draft: WarmUpSchedule
     @State private var time: Date
     @Environment(\.dismiss) private var dismiss
+    /// Clients switched off stay selected but unseen, and return with the provider.
+    private let available: Set<WarmUpClient>
     private let save: (WarmUpSchedule) -> Void
 
-    init(schedule: WarmUpSchedule, save: @escaping (WarmUpSchedule) -> Void) {
+    init(schedule: WarmUpSchedule, available: Set<WarmUpClient>, save: @escaping (WarmUpSchedule) -> Void) {
         _draft = State(initialValue: schedule)
         _time = State(initialValue: Self.date(hour: schedule.hour, minute: schedule.minute))
+        self.available = available
         self.save = save
     }
 
@@ -31,7 +34,7 @@ struct WarmUpScheduleEditor: View {
                 }
             }
             LabeledContent("Clients") {
-                PillRow(WarmUpClient.allCases) { client in
+                PillRow(WarmUpClient.allCases.filter(available.contains)) { client in
                     Pill(title: client.title, isOn: draft.clients.contains(client)) {
                         toggle(client, in: &draft.clients)
                     }
@@ -49,7 +52,7 @@ struct WarmUpScheduleEditor: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft.weekdays.isEmpty || draft.clients.isEmpty)
+                .disabled(draft.weekdays.isEmpty || draft.clients.isDisjoint(with: available))
             }
         }
         .padding(24)

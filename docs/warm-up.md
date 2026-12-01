@@ -6,6 +6,11 @@ background tracker owns all execution. An enabled schedule is all an automatic r
 switching one off is how you stop it; `Warm up now` works with no schedule at all. There are no
 schedules to begin with. Quota resets no longer trigger anything.
 
+A provider switched off in the menu bar is not warmed either. Its client leaves the page and the
+schedule editor, stops any run in flight and drops out of every schedule's timetable. Schedules
+keep it selected, so switching the provider back on restores them as they were, from that moment
+on.
+
 ## Responsibilities
 
 - `LLMUsagePreferences/WarmUp.swift`: schedules, per-client transport settings, run records
@@ -14,7 +19,7 @@ schedules to begin with. Quota resets no longer trigger anything.
   center can show the next run without asking the tracker.
 - `WarmUpCoordinator`: one timer, one execution slot per client, cancellation, the persisted
   handled-occurrence watermark and restart recovery. It re-evaluates on configuration
-  changes, timer expiry, system wake, time-zone changes and clock changes.
+  changes, provider switches, timer expiry, system wake, time-zone changes and clock changes.
 - `WarmUpExecutor`: the per-client extension point. Each client's transport builds its own
   isolated request and decides what counts as a completed turn. Executors never schedule
   themselves or write shared preferences.
@@ -65,11 +70,17 @@ Coding plan reports no session window, so it always runs at its scheduled time.
 Every run sends a fixed request to reply with `OK` without tools or file access. CLI runs use
 a temporary directory, empty stdin and no session persistence or resume. Codex uses a
 read-only sandbox and ignores user config; Claude uses safe mode with tools and MCP disabled.
-Both keep the CLI's own authentication and accept an explicit executable and model. Every CLI
-run starts in a fresh `zsh` login shell that receives only `HOME`, `USER`, `LOGNAME`, `SHELL`,
-`TMPDIR` and a base `PATH`, so the CLI sees what a new Terminal sees. Nothing from the
-tracker's own environment is passed on: whoever launched the tracker, a stale `HTTPS_PROXY`
-or agent-session variables never reach a run. A blank executable path resolves through that
+Both accept an explicit executable and model. Every CLI run starts in a fresh `zsh` login shell
+that receives only `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and a base `PATH`, so the CLI
+sees what a new Terminal sees. Nothing from the tracker's own environment is passed on: whoever
+launched the tracker, a stale `HTTPS_PROXY` or agent-session variables never reach a run.
+
+Codex keeps its own authentication. Claude is handed its login as `CLAUDE_CODE_OAUTH_TOKEN`:
+the same login quota tracking reads and renews, whichever of the keychain entry and
+`~/.claude/.credentials.json` expires later. Claude Code itself reads the keychain first, and a
+login made over SSH lands in the file beside a keychain entry that may have ended, which would
+fail every run. A login that has expired or cannot be renewed is recorded without starting the
+CLI. A blank executable path resolves through that
 shell's `PATH`. The installed CLIs must support these flags.
 
 GLM keys are saved in Keychain. Without one, the shared credential loader reads `ZAI_API_KEY` /

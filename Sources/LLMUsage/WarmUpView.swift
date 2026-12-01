@@ -5,7 +5,13 @@ import SwiftUI
 struct WarmUpView: View {
     @EnvironmentObject private var settings: WarmUpSettings
     @EnvironmentObject private var tracker: TrackerStatus
+    @EnvironmentObject private var preferences: Preferences
     @State private var editing: WarmUpSchedule?
+
+    /// Providers switched off in the menu bar are not warmed, so the page leaves them out.
+    private var available: Set<WarmUpClient> {
+        WarmUpClient.available(disabledProviders: preferences.disabledProviderIDs)
+    }
 
     var body: some View {
         ScrollView {
@@ -20,7 +26,7 @@ struct WarmUpView: View {
                     }
                 }
                 schedules
-                ForEach(WarmUpClient.allCases) { client in
+                ForEach(WarmUpClient.allCases.filter(available.contains)) { client in
                     WarmUpClientCard(client: client, configuration: settings.binding(to: client))
                 }
                 if !settings.state.runs.isEmpty { history }
@@ -30,7 +36,7 @@ struct WarmUpView: View {
         }
         .scrollIndicators(.never)
         .sheet(item: $editing) { schedule in
-            WarmUpScheduleEditor(schedule: schedule) { settings.save($0) }
+            WarmUpScheduleEditor(schedule: schedule, available: available) { settings.save($0) }
         }
         .task {
             while !Task.isCancelled {
@@ -45,9 +51,11 @@ struct WarmUpView: View {
             Text("Schedules")
                 .font(.system(.headline, design: .rounded))
             ForEach(settings.configuration.schedules) { schedule in
-                WarmUpScheduleRow(schedule: schedule) { editing = schedule }
+                WarmUpScheduleRow(schedule: schedule, shown: schedule.restricted(to: available)) {
+                    editing = schedule
+                }
             }
-            Button("Add schedule") { editing = WarmUpSchedule(clients: [.claude]) }
+            Button("Add schedule") { editing = WarmUpSchedule(clients: available.intersection([.claude])) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -70,6 +78,8 @@ struct WarmUpView: View {
 
 private struct WarmUpScheduleRow: View {
     let schedule: WarmUpSchedule
+    /// The schedule without switched-off clients: what will actually run.
+    let shown: WarmUpSchedule
     let edit: () -> Void
     @EnvironmentObject private var settings: WarmUpSettings
 
@@ -87,7 +97,7 @@ private struct WarmUpScheduleRow: View {
                         .frame(width: 62, alignment: .leading)
                     Text(schedule.weekdaysTitle)
                         .frame(width: 120, alignment: .leading)
-                    Text(schedule.clientsTitle)
+                    Text(shown.clientsTitle)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -104,7 +114,7 @@ private struct WarmUpScheduleRow: View {
             .accessibilityLabel("Delete \(schedule.timeTitle) schedule")
         }
         .font(.callout)
-        .opacity(schedule.enabled ? 1 : 0.5)
+        .opacity(shown.isActive ? 1 : 0.5)
     }
 }
 

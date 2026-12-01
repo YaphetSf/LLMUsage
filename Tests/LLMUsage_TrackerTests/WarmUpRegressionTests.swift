@@ -82,7 +82,7 @@ private func instant(_ string: String) -> Date { ISO8601DateFormatter().date(fro
     var state = WarmUpState()
     state.record(WarmUpRun(client: .codex, startedAt: instant("2026-09-07T08:00:00Z")))
     var saved: WarmUpState?
-    let coordinator = WarmUpCoordinator(configuration: .init(), state: state,
+    let coordinator = WarmUpCoordinator(configuration: .init(), available: Set(WarmUpClient.allCases), state: state,
         now: { instant("2026-09-07T08:02:00Z") }, persist: { saved = $0 },
         execute: { _, _ in WarmUpReport(outcome: .succeeded) })
     coordinator.evaluate()
@@ -96,7 +96,7 @@ private func instant(_ string: String) -> Date { ISO8601DateFormatter().date(fro
     config.schedules = [WarmUpSchedule(hour: 1, minute: 30, clients: [.codex])]
     var state = WarmUpState()
     state.handled["codex"] = instant("2026-10-25T00:30:00Z")
-    let coordinator = WarmUpCoordinator(configuration: config, state: state,
+    let coordinator = WarmUpCoordinator(configuration: config, available: Set(WarmUpClient.allCases), state: state,
         timetable: WarmUpTimetable(calendar: regressionCalendar("Europe/London")),
         now: { instant("2026-10-25T01:35:00Z") }, persist: { _ in },
         execute: { _, _ in WarmUpReport(outcome: .succeeded) })
@@ -111,7 +111,7 @@ private func instant(_ string: String) -> Date { ISO8601DateFormatter().date(fro
     original.schedules = [WarmUpSchedule(hour: 7, clients: [.codex])]
     var saved = WarmUpState()
     saved.handled["codex"] = instant("2026-09-07T07:00:00Z")
-    let first = WarmUpCoordinator(configuration: original, state: saved,
+    let first = WarmUpCoordinator(configuration: original, available: Set(WarmUpClient.allCases), state: saved,
         timetable: WarmUpTimetable(calendar: regressionCalendar("UTC")),
         now: { instant("2026-09-07T08:05:00Z") }, persist: { saved = $0 },
         execute: { _, _ in WarmUpReport(outcome: .succeeded) })
@@ -119,7 +119,7 @@ private func instant(_ string: String) -> Date { ISO8601DateFormatter().date(fro
     edited.schedules[0].hour = 8
     first.updateConfiguration(edited)
     let diskBeforeCrash = saved
-    let restarted = WarmUpCoordinator(configuration: edited, state: diskBeforeCrash,
+    let restarted = WarmUpCoordinator(configuration: edited, available: Set(WarmUpClient.allCases), state: diskBeforeCrash,
         timetable: WarmUpTimetable(calendar: regressionCalendar("UTC")),
         now: { instant("2026-09-07T08:06:00Z") }, persist: { _ in },
         execute: { _, _ in WarmUpReport(outcome: .succeeded) })
@@ -151,7 +151,7 @@ private func instant(_ string: String) -> Date { ISO8601DateFormatter().date(fro
     config.schedules = [WarmUpSchedule(hour: 8, clients: [.codex])]
     let slot = instant("2026-09-07T08:00:00Z")
     var now = slot.addingTimeInterval(-60)
-    let coordinator = WarmUpCoordinator(configuration: config, state: .init(),
+    let coordinator = WarmUpCoordinator(configuration: config, available: Set(WarmUpClient.allCases), state: .init(),
         timetable: WarmUpTimetable(calendar: regressionCalendar("UTC")),
         now: { now }, persist: { _ in }, execute: { _, _ in WarmUpReport(outcome: .succeeded) })
     defer { coordinator.stop() }

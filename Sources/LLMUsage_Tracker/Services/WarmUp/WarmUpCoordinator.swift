@@ -4,7 +4,7 @@ import LLMUsagePreferences
 
 /// Owns every warm-up run: one timer, one execution slot per client, and a persisted watermark
 /// so a restart never repeats an occurrence it already handled. Client-specific behaviour lives
-/// in the executors; the timetable alone decides when.
+/// in the executors; the timetable decides when, for clients whose provider is switched on.
 @MainActor
 final class WarmUpCoordinator {
     typealias Execute = @Sendable (WarmUpClient, WarmUpClientConfiguration) async -> WarmUpReport
@@ -16,6 +16,10 @@ final class WarmUpCoordinator {
     /// Re-check at least this often so clock drift, sleep and time-zone edits cannot strand a schedule.
     private static let maximumSleep: TimeInterval = 300
 
+    /// The timetable as the control center saved it, switched-off clients included.
+    private var saved: WarmUpConfiguration
+    private(set) var available: Set<WarmUpClient>
+    /// The timetable as it runs: `saved` without the switched-off clients.
     private(set) var configuration: WarmUpConfiguration
     private(set) var state: WarmUpState
     private var running: [WarmUpClient: (id: UUID, automatic: Bool, task: Task<Void, Never>)] = [:]
@@ -31,13 +35,16 @@ final class WarmUpCoordinator {
     private let now: () -> Date
 
     init(configuration: WarmUpConfiguration = WarmUpStore.loadConfiguration(),
+         available: Set<WarmUpClient> = WarmUpStore.availableClients(),
          state: WarmUpState = WarmUpStore.loadState(),
          timetable: WarmUpTimetable = WarmUpTimetable(),
          now: @escaping () -> Date = { .now },
          persist: @escaping @MainActor (WarmUpState) -> Void = WarmUpStore.saveState,
          execute: @escaping Execute = { await WarmUpExecutor().run($0, configuration: $1) },
          window: @escaping Window = { _ in nil }) {
-        self.configuration = configuration
+        self.saved = configuration
+        self.available = available
+        self.configuration = configuration.restricted(to: available)
         self.state = state
         self.timetable = timetable
         self.now = now
@@ -65,6 +72,11 @@ final class WarmUpCoordinator {
             forName: WarmUpStore.configurationChanged, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.updateConfiguration(WarmUpStore.loadConfiguration()) }
+        })
+        distributedObservers.append(distributed.addObserver(
+            forName: AppPreferences.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.updateAvailability(WarmUpStore.availableClients()) }
         })
         distributedObservers.append(distributed.addObserver(
             forName: WarmUpStore.runRequested, object: nil, queue: .main
@@ -99,19 +111,35 @@ final class WarmUpCoordinator {
     }
 
     func updateConfiguration(_ new: WarmUpConfiguration) {
+        apply(new, available: available)
+    }
+
+    /// Follows the menu bar's provider switches: a provider switched off is not warmed either.
+    func updateAvailability(_ new: Set<WarmUpClient>) {
+        apply(saved, available: new)
+    }
+
+    private func apply(_ saved: WarmUpConfiguration, available: Set<WarmUpClient>) {
+        let new = saved.restricted(to: available)
         for client in WarmUpClient.allCases {
             let schedules = new.schedules(for: client)
-            guard schedules != configuration.schedules(for: client) else { continue }
+            let edited = schedules != configuration.schedules(for: client)
             // An edited timetable never fires retroactively for occurrences it was not watching.
-            state.handled[client.rawValue] = now()
-            if schedules.isEmpty, running[client]?.automatic == true { cancel(client) }
+            if edited { state.handled[client.rawValue] = now() }
+            // Switching a client off stops any run, manual included; an edit stops only scheduled ones.
+            let switchedOff = self.available.contains(client) && !available.contains(client)
+            if let current = running[client], switchedOff || (edited && schedules.isEmpty && current.automatic) {
+                cancel(client)
+            }
         }
+        self.saved = saved
+        self.available = available
         configuration = new
         evaluate()
     }
 
     func runNow(_ client: WarmUpClient, requestID: UUID = UUID()) {
-        guard !stopped, running[client] == nil,
+        guard !stopped, available.contains(client), running[client] == nil,
               !state.runs.contains(where: { $0.id == requestID }) else { return }
         launch(client, id: requestID, scheduledAt: nil)
         persistChanges()

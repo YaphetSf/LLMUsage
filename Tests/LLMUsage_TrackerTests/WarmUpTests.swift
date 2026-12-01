@@ -113,7 +113,7 @@ private func coordinator(_ configuration: WarmUpConfiguration, state: WarmUpStat
                          clock: TestClock, persist: @escaping @MainActor (WarmUpState) -> Void = { _ in },
                          window: @escaping WarmUpCoordinator.Window = { _ in nil },
                          execute: @escaping WarmUpCoordinator.Execute) -> WarmUpCoordinator {
-    WarmUpCoordinator(configuration: configuration, state: state, timetable: timetable,
+    WarmUpCoordinator(configuration: configuration, available: Set(WarmUpClient.allCases), state: state, timetable: timetable,
                       now: { clock.date }, persist: persist, execute: execute, window: window)
 }
 
@@ -274,6 +274,36 @@ private func coordinator(_ configuration: WarmUpConfiguration, state: WarmUpStat
 }
 
 @MainActor
+@Test func switchingAProviderOffStopsItsWarmUpAndSwitchingItBackOnNeverFiresRetroactively() async {
+    let config = configuration(schedule(hour: 8, clients: [.codex, .glm]))
+    let clock = TestClock(date(2026, 9, 7, 7, 59))
+    let executor = ControlledExecutor()
+    let scheduler = coordinator(config, clock: clock, execute: { client, _ in await executor.run(client) })
+    defer { scheduler.stop() }
+    scheduler.evaluate()
+    clock.date = date(2026, 9, 7, 8, 0)
+    scheduler.evaluate()
+    await settle { await Set(executor.calls) == [.codex, .glm] }
+
+    scheduler.updateAvailability([.claude, .glm])
+    #expect(scheduler.state.latestRun(for: .codex)?.outcome == .cancelled)
+    #expect(scheduler.state.latestRun(for: .glm)?.isRunning == true)
+    #expect(scheduler.nextRun(for: .codex) == nil)
+    #expect(scheduler.nextRun(for: .glm) == date(2026, 9, 8, 8, 0))
+    await executor.finish(.codex)
+    await executor.finish(.glm)
+    await settle { scheduler.state.latestRun(for: .glm)?.outcome == .succeeded }
+    scheduler.runNow(.codex)
+    #expect(await executor.calls.count == 2)
+
+    // Back on half a minute after the next occurrence: that occurrence predates the switch.
+    clock.date = date(2026, 9, 8, 8, 0).addingTimeInterval(30)
+    scheduler.updateAvailability(Set(WarmUpClient.allCases))
+    #expect(await executor.calls.count == 2)
+    #expect(scheduler.nextRun(for: .codex) == date(2026, 9, 9, 8, 0))
+}
+
+@MainActor
 @Test func restartMarksAnUnfinishedRunAsInterrupted() {
     var state = WarmUpState()
     state.record(WarmUpRun(client: .claude, startedAt: date(2026, 9, 7, 8, 0)))
@@ -315,6 +345,18 @@ private func coordinator(_ configuration: WarmUpConfiguration, state: WarmUpStat
     #expect(config.schedules[0].weekdaysTitle == "Weekdays")
     #expect(config.schedules[0].timeTitle == "13:00")
     #expect(config.schedules[0].clientsTitle == "Codex, GLM 5.3")
+}
+
+@Test func switchedOffClientsLeaveTheTimetableButKeepTheirSchedules() {
+    let config = configuration(schedule(hour: 8, clients: [.claude, .codex]))
+    let available = WarmUpClient.available(disabledProviders: ["codex", "minimax"])
+    #expect(available == [.claude, .glm])
+    let running = config.restricted(to: available)
+    #expect(running.schedules(for: .codex).isEmpty)
+    #expect(running.schedules(for: .claude).count == 1)
+    #expect(config.schedules[0].clients == [.claude, .codex])
+    #expect(config.schedules[0].restricted(to: [.codex]).clientsTitle == "Codex")
+    #expect(!config.schedules[0].restricted(to: [.glm]).isActive)
 }
 
 // MARK: - Executors
@@ -394,6 +436,30 @@ private func cliConfiguration(_ client: WarmUpClient, path: String) -> WarmUpCli
         #expect(report.outcome == .succeeded)
         #expect(report.model == "claude-opus-5")
         #expect(report.tokens == 6)
+    }
+}
+
+@Test func claudeRunsWithTheLoginTheTrackerKeepsAlive() async throws {
+    let success = #"{"type":"result","is_error":false,"result":"OK"}"#
+    let script = "[ \"$CLAUDE_CODE_OAUTH_TOKEN\" = live-token ] || exit 7\nprintf '%s' '\(success)'\n"
+    try await withFakeCLI(script) { path in
+        let executor = WarmUpExecutor(environment: emptyHome, claudeLogin: { "live-token" })
+        #expect(await executor.run(.claude, configuration: cliConfiguration(.claude, path: path)).outcome == .succeeded)
+    }
+}
+
+@Test func claudeLoginFailuresAreRecordedWithoutStartingTheCLI() async throws {
+    try await withFakeCLI("exit 9\n") { path in
+        let configuration = cliConfiguration(.claude, path: path)
+        let failures: [(UsageError, String)] = [
+            (.authExpired, "Login expired"),
+            (.missingCredentials, "Not signed in"),
+            (.network("offline"), "Login renewal failed")
+        ]
+        for (error, reason) in failures {
+            let executor = WarmUpExecutor(environment: emptyHome, claudeLogin: { throw error })
+            #expect(await executor.run(.claude, configuration: configuration).outcome == .failed(reason))
+        }
     }
 }
 

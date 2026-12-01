@@ -30,12 +30,38 @@ struct WarmUpCompletion: Equatable, Sendable {
 struct WarmUpExecutor: Sendable {
     static let prompt = "Reply with OK only. Do not use tools or access files."
 
+    var environment: [String: String] = CLIWarmUpExecutor.loginEnvironment
+    /// The access token of Claude Code's live login: the one quota tracking reads and renews.
+    var claudeLogin: @Sendable () async throws -> String = {
+        try await ClaudeCredentialStore().validCredential().accessToken
+    }
+
     func run(_ client: WarmUpClient, configuration: WarmUpClientConfiguration) async -> WarmUpReport {
         if Task.isCancelled { return .cancelled }
         switch client {
-        case .claude, .codex: return await CLIWarmUpExecutor().run(client, configuration: configuration)
+        case .claude: return await runClaude(configuration: configuration)
+        case .codex: return await CLIWarmUpExecutor(environment: environment).run(client, configuration: configuration)
         case .glm: return await GLMWarmUpExecutor().run(configuration: configuration)
         }
+    }
+
+    /// Claude Code reads its keychain entry before its credentials file, and a login made over SSH
+    /// lands in the file beside a keychain entry that may have ended. The CLI is handed the login
+    /// the tracker keeps alive, so a run works whichever copy holds it.
+    private func runClaude(configuration: WarmUpClientConfiguration) async -> WarmUpReport {
+        let token: String
+        do {
+            token = try await claudeLogin()
+        } catch UsageError.missingCredentials {
+            return .failed("Not signed in")
+        } catch UsageError.authExpired {
+            return .failed("Login expired")
+        } catch {
+            return Task.isCancelled ? .cancelled : .failed("Login renewal failed")
+        }
+        var environment = environment
+        environment["CLAUDE_CODE_OAUTH_TOKEN"] = token
+        return await CLIWarmUpExecutor(environment: environment).run(.claude, configuration: configuration)
     }
 
     static func requestedModel(_ configuration: WarmUpClientConfiguration) -> String? {
@@ -102,7 +128,8 @@ private final class NoWarmUpRedirects: NSObject, URLSessionTaskDelegate {
 
 struct CLIWarmUpExecutor: Sendable {
     var timeout: TimeInterval = 120
-    /// All the login shell starts from: the tracker's own environment never reaches a CLI.
+    /// All the login shell starts from: the tracker's own environment never reaches a CLI. Only
+    /// a Claude run adds one variable, its login.
     var environment: [String: String] = Self.loginEnvironment
 
     static var loginEnvironment: [String: String] {
