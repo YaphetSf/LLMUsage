@@ -25,22 +25,55 @@ public struct Usage: Equatable, Sendable, Codable {
     }
 }
 
+/// A quota measured in units rather than percent — the dollars of API credit a plan grants, for
+/// one. The line's `percent` still carries the used share, so every meter, tone and strip treats
+/// the line like any other; only the figure the row shows comes from here.
+public struct UsageAmount: Equatable, Sendable, Codable {
+    public var used: Double
+    public var total: Double
+    /// The figure is reckoned from a local log and has not been reconciled against the vendor's
+    /// own books, so it is shown with a `~`.
+    public var isEstimated: Bool
+
+    public init(used: Double, total: Double, isEstimated: Bool = false) {
+        self.used = used
+        self.total = total
+        self.isEstimated = isEstimated
+    }
+
+    /// Never below zero: an estimate can overshoot, a balance cannot.
+    public var remaining: Double { max(0, total - used) }
+
+    public func value(for mode: UsageDisplayMode) -> Double {
+        mode == .used ? min(used, total) : remaining
+    }
+
+    public func text(for mode: UsageDisplayMode, symbol: String = "$") -> String {
+        let figure = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value(for: mode))
+        return "\(isEstimated ? "~" : "")\(symbol)\(figure)"
+    }
+}
+
 public struct MetricLine: Equatable, Sendable, Codable {
     public var label: String
+    /// Percent of the quota that is used.
     public var percent: Int?
     public var text: String?
     public var resetsAt: Date?
     /// Whether this quota window has actually opened. Some providers publish a moving,
     /// future reset for an idle window, so `resetsAt > now` is not evidence of activity.
     public var windowIsActive: Bool?
+    /// Set when the quota counts units, so the row shows `$93.07` where its bar shows a share.
+    public var amount: UsageAmount?
 
     public init(label: String, percent: Int? = nil, text: String? = nil, resetsAt: Date? = nil,
-                windowIsActive: Bool? = nil) {
+                windowIsActive: Bool? = nil, amount: UsageAmount? = nil) {
         self.label = label
         self.percent = percent
         self.text = text
         self.resetsAt = resetsAt
         self.windowIsActive = windowIsActive
+        self.amount = amount
     }
 }
 

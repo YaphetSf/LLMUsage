@@ -223,7 +223,9 @@ private struct MetricRow: View {
                         ResetCountdownLabel(resetsAt: resetsAt)
                     }
                     Spacer(minLength: 8)
-                    Text("\(displayPercent)%")
+                    // A line that counts units shows them where the others show a percentage;
+                    // the bar below still takes its fill from the same perspective.
+                    Text(line.amount?.text(for: displayMode) ?? "\(displayPercent)%")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())

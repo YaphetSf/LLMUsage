@@ -16,12 +16,16 @@ public struct OpenCodeHistoryProvider: UsageHistoryProvider {
     public let id = "opencode"
     public let displayName = "OpenCode"
 
+    private static let messageTable = "session_message"
+
+    private static let defaultDatabasePaths: @Sendable () throws -> [String] = {
+        try OpenCodePaths.databaseFiles(in: OpenCodePaths.dataDirectory())
+    }
+
     private let databasePaths: @Sendable () throws -> [String]
 
     public init(databasePaths: (@Sendable () throws -> [String])? = nil) {
-        self.databasePaths = databasePaths ?? {
-            try OpenCodePaths.databaseFiles(in: OpenCodePaths.dataDirectory())
-        }
+        self.databasePaths = databasePaths ?? Self.defaultDatabasePaths
     }
 
     public func scanHistory(daysBack: Int = 30, now: Date = Date()) async throws -> UsageHistory? {
@@ -38,11 +42,11 @@ public struct OpenCodeHistoryProvider: UsageHistoryProvider {
         for path in paths {
             do {
                 let database = try SQLiteReadOnlyDatabase(path: path)
-                guard try database.hasTable("session_message") else {
-                    failures.append("\(path): no session_message table")
+                guard try database.hasTable(Self.messageTable) else {
+                    failures.append("\(path): no \(Self.messageTable) table")
                     continue
                 }
-                try database.query(Self.aggregateSQL, parameters: [cutoffMilliseconds]) { row in
+                try database.query(Self.aggregateSQL, parameters: [.integer(cutoffMilliseconds)]) { row in
                     guard let hour = row.string(0),
                           let day = row.string(1),
                           let provider = row.string(2),
@@ -98,12 +102,65 @@ public struct OpenCodeHistoryProvider: UsageHistoryProvider {
                SUM(COALESCE(json_extract(data, '$.tokens.cache.read'), 0)),
                SUM(COALESCE(json_extract(data, '$.tokens.cache.write'), 0)),
                COUNT(*)
-        FROM session_message
+        FROM \(messageTable)
         WHERE time_created >= ?
           AND type = 'assistant'
           AND json_valid(data)
           AND provider IS NOT NULL
           AND model IS NOT NULL
         GROUP BY hour, day, provider, model;
+        """
+
+    /// What one provider's requests have cost since an instant, in dollars, summed over every
+    /// OpenCode database. OpenCode prices each assistant row itself as the request finishes, so the
+    /// figure tracks spend minute by minute where a vendor's own report trails by hours. It is
+    /// list price and this machine only, which is why it is used to carry a balance between two
+    /// authoritative readings rather than to state one.
+    ///
+    /// A row counts by when its request finished, not when it started: that is the instant a
+    /// vendor's ledger takes it too, so the two never both claim the same request.
+    public static func cost(
+        providerID: String,
+        since: Date,
+        databasePaths: (@Sendable () throws -> [String])? = nil
+    ) async throws -> Double? {
+        let paths = try (databasePaths ?? defaultDatabasePaths)()
+        guard !paths.isEmpty else { return nil }
+
+        var total = 0.0
+        var failures: [String] = []
+        var readAny = false
+
+        for path in paths {
+            do {
+                let database = try SQLiteReadOnlyDatabase(path: path)
+                guard try database.hasTable(messageTable) else {
+                    failures.append("\(path): no \(messageTable) table")
+                    continue
+                }
+                try database.query(costSQL, parameters: [
+                    .text(providerID), .integer(Int64(since.timeIntervalSince1970 * 1000))
+                ]) { row in
+                    total += row.double(0)
+                }
+                readAny = true
+            } catch {
+                failures.append("\(path): \(error.localizedDescription)")
+            }
+        }
+
+        guard readAny else {
+            throw UsageHistoryError.logsUnreadable(failures.joined(separator: "; "))
+        }
+        return total
+    }
+
+    static let costSQL = """
+        SELECT COALESCE(SUM(json_extract(data, '$.cost')), 0)
+        FROM \(messageTable)
+        WHERE type = 'assistant'
+          AND json_valid(data)
+          AND json_extract(data, '$.model.providerID') = ?
+          AND COALESCE(json_extract(data, '$.time.completed'), time_created) > ?;
         """
 }

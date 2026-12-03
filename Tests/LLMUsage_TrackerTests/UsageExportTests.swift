@@ -13,6 +13,8 @@ struct UsageExportTests {
             ProviderSnapshot(id: "claude", displayName: "Claude", result: .success(Usage(plan: "Ultra", lines: [
                 MetricLine(label: "Session", percent: 37, resetsAt: reset, windowIsActive: true),
                 MetricLine(label: "Credits", text: "$4.20"),
+                MetricLine(label: "API credits", percent: 7, resetsAt: reset, windowIsActive: true,
+                           amount: UsageAmount(used: 6.5, total: 100, isEstimated: true)),
             ]))),
             ProviderSnapshot(id: "codex", displayName: "Codex", result: .missingCredentials),
         ]
@@ -35,6 +37,11 @@ struct UsageExportTests {
         #expect(lines[0]["window_is_active"] as? Bool == true)
         #expect(lines[1]["text"] as? String == "$4.20")
         #expect(lines[1]["used_percent"] == nil)
+        #expect(lines[2]["used_percent"] as? Int == 7)
+        #expect(lines[2]["used_amount"] as? Double == 6.5)
+        #expect(lines[2]["total_amount"] as? Double == 100)
+        #expect(lines[2]["is_estimated"] as? Bool == true)
+        #expect(lines[0]["used_amount"] == nil)
 
         let codex = providers[1]
         #expect(codex["error"] as? String == "Missing credentials")

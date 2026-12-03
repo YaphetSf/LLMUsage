@@ -37,7 +37,7 @@ public struct ZCodeHistoryProvider: UsageHistoryProvider {
             do {
                 let database = try SQLiteReadOnlyDatabase(path: path)
                 guard try database.hasTable("model_usage") else { continue }
-                try database.query(Self.aggregateSQL, parameters: [cutoffMilliseconds]) { row in
+                try database.query(Self.aggregateSQL, parameters: [.integer(cutoffMilliseconds)]) { row in
                     guard let hour = row.string(0),
                           let day = row.string(1),
                           let provider = row.string(2),

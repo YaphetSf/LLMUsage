@@ -20,6 +20,14 @@ public struct RemoteUsageDocument: Decodable, Sendable {
         let text: String?
         let resetsAt: Date?
         let windowIsActive: Bool?
+        let usedAmount: Double?
+        let totalAmount: Double?
+        let isEstimated: Bool?
+
+        var amount: UsageAmount? {
+            guard let usedAmount, let totalAmount else { return nil }
+            return UsageAmount(used: usedAmount, total: totalAmount, isEstimated: isEstimated ?? false)
+        }
     }
 
     public var snapshots: [ProviderSnapshot] {
@@ -29,7 +37,8 @@ public struct RemoteUsageDocument: Decodable, Sendable {
                     plan: provider.plan,
                     lines: provider.lines.map {
                         MetricLine(label: $0.label, percent: $0.usedPercent, text: $0.text,
-                                   resetsAt: $0.resetsAt, windowIsActive: $0.windowIsActive)
+                                   resetsAt: $0.resetsAt, windowIsActive: $0.windowIsActive,
+                                   amount: $0.amount)
                     }
                 )))
         }

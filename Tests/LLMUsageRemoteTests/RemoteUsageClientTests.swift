@@ -43,8 +43,13 @@ struct RemoteUsageClientTests {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         HubProtocol.response = (200, try UsageExport.data([
             ProviderSnapshot(id: "claude", displayName: "Claude", result: .success(Usage(
-                plan: "Max", lines: [MetricLine(label: "Session", percent: 37,
-                    resetsAt: now.addingTimeInterval(3600), windowIsActive: true)]
+                plan: "Max", lines: [
+                    MetricLine(label: "Session", percent: 37,
+                               resetsAt: now.addingTimeInterval(3600), windowIsActive: true),
+                    MetricLine(label: "Credits", percent: 7, resetsAt: now.addingTimeInterval(86_400),
+                               windowIsActive: true,
+                               amount: UsageAmount(used: 6.5, total: 100, isEstimated: true))
+                ]
             ))),
             ProviderSnapshot(id: "codex", displayName: "Codex", result: .authExpired)
         ], at: now))
@@ -54,6 +59,7 @@ struct RemoteUsageClientTests {
         if case .success(let usage) = document.snapshots[0].result {
             #expect(usage.lines[0].percent == 37)
             #expect(usage.lines[0].windowIsActive == true)
+            #expect(usage.lines[1].amount == UsageAmount(used: 6.5, total: 100, isEstimated: true))
         } else { Issue.record("Expected successful quota") }
         #expect(HubProtocol.requests.first?.url?.path == "/api/usage")
         #expect(HubProtocol.requests.first?.value(forHTTPHeaderField: "Authorization") == "Bearer test-device-key")

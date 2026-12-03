@@ -1,4 +1,5 @@
 import Foundation
+import LLMUsagePreferences
 import Testing
 @testable import LLMUsage_Tracker
 
@@ -15,7 +16,7 @@ struct ClaudeLoginRenewalTests {
                 : (200, #"{"five_hour":{"utilization":12,"resets_at":"2027-01-15T12:00:00Z"}}"#)
         }
 
-        let usage = try await ClaudeProvider(session: StubServer.session, credentials: store(directory)).fetchUsage()
+        let usage = try await provider(directory).fetchUsage()
 
         #expect(usage.lines.map(\.percent) == [12])
         #expect(usage.plan == "Ultra")
@@ -44,7 +45,7 @@ struct ClaudeLoginRenewalTests {
         let directory = try makeConfigDirectory(expiresAt: now.addingTimeInterval(3600))
         let calls = StubServer.start { _ in (200, #"{"five_hour":{"utilization":3}}"#) }
 
-        _ = try await ClaudeProvider(session: StubServer.session, credentials: store(directory)).fetchUsage()
+        _ = try await provider(directory).fetchUsage()
 
         #expect(calls().compactMap(\.url?.host) == ["api.anthropic.com"])
     }
@@ -59,7 +60,7 @@ struct ClaudeLoginRenewalTests {
             return fresh ? (200, #"{"five_hour":{"utilization":3}}"#) : (401, "{}")
         }
 
-        _ = try await ClaudeProvider(session: StubServer.session, credentials: store(directory)).fetchUsage()
+        _ = try await provider(directory).fetchUsage()
 
         #expect(calls().compactMap(\.url?.host) == ["api.anthropic.com", "platform.claude.com", "api.anthropic.com"])
         let oauth = try #require(try readCredentials(directory)["claudeAiOauth"] as? [String: Any])
@@ -71,7 +72,7 @@ struct ClaudeLoginRenewalTests {
         _ = StubServer.start { _ in (400, #"{"error":"invalid_grant"}"#) }
 
         await #expect(throws: UsageError.authExpired) {
-            try await ClaudeProvider(session: StubServer.session, credentials: store(directory)).fetchUsage()
+            try await provider(directory).fetchUsage()
         }
         let oauth = try #require(try readCredentials(directory)["claudeAiOauth"] as? [String: Any])
         #expect(oauth["accessToken"] as? String == "old-access")
@@ -143,63 +144,35 @@ struct ClaudeLoginRenewalTests {
         let data = try Data(contentsOf: directory.appendingPathComponent(".credentials.json"))
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
-}
 
-private final class StubServer: URLProtocol, @unchecked Sendable {
-    typealias Handler = @Sendable (URLRequest) -> (Int, String)
-
-    private nonisolated(unsafe) static var handler: Handler?
-    private nonisolated(unsafe) static var requests: [URLRequest] = []
-    private static let lock = NSLock()
-
-    static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [StubServer.self]
-        return URLSession(configuration: configuration)
-    }()
-
-    static func start(_ handler: @escaping Handler) -> @Sendable () -> [URLRequest] {
-        lock.withLock {
-            self.handler = handler
-            requests = []
+    @Test func thePlansCreditsRideUnderTheSubscriptionWindows() async throws {
+        let directory = try makeConfigDirectory(expiresAt: now.addingTimeInterval(3600))
+        let calls = StubServer.start { request in
+            if request.url?.path == "/v1/organizations/analytics/cost" {
+                return (200, #"{"data":[{"cost":{"amount":"600.000000"}}],"data_refreshed_at":"2026-12-02T07:00:00Z"}"#)
+            }
+            return (200, #"{"five_hour":{"utilization":12,"resets_at":"2027-01-15T12:00:00Z"}}"#)
         }
-        return { lock.withLock { requests } }
+        // Ultra in this fixture: a $200 grant.
+        let credits = ClaudeCredits(session: StubServer.session, adminKey: { "sk-ant-admin01-test" },
+                                    localCost: { _ in 0.5 })
+
+        let usage = try await provider(directory, credits: credits).fetchUsage()
+
+        #expect(usage.lines.map(\.label) == ["Session", "Credits"])
+        #expect(usage.lines[1].amount == UsageAmount(used: 6.5, total: 200))
+        #expect(usage.lines[1].percent == 3)
+        #expect(calls().contains { $0.value(forHTTPHeaderField: "x-api-key") == "sk-ant-admin01-test" })
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        var request = request
-        request.httpBody = request.bodyData
-        let handler = Self.lock.withLock {
-            Self.requests.append(request)
-            return Self.handler
-        }
-        let (status, body) = handler?(request) ?? (500, "")
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
-}
-
-private extension URLRequest {
-    /// URLProtocol sees the body as a stream.
-    var bodyData: Data {
-        if let httpBody { return httpBody }
-        guard let stream = httpBodyStream else { return Data() }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            guard count > 0 else { break }
-            data.append(buffer, count: count)
-        }
-        return data
+    /// The plan in this fixture is Ultra, which grants credits. These tests are about the login,
+    /// so the credits are given neither an admin key nor a local log to reckon from.
+    private func provider(_ directory: URL, credits: ClaudeCredits? = nil) -> ClaudeProvider {
+        ClaudeProvider(
+            session: StubServer.session,
+            credentials: store(directory),
+            credits: credits ?? ClaudeCredits(session: StubServer.session, adminKey: { nil },
+                                              localCost: { _ in nil })
+        )
     }
 }

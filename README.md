@@ -49,3 +49,12 @@ menu-bar display settings stay local; provider switches and Warm Up are server-o
 The server publishes `usage.json` after each quota refresh and `history.json`
 after a complete history scan, at most once every five minutes. Both files live
 in `~/Library/Application Support/LLMUsage/` and are replaced atomically.
+
+The Claude card's `Credits` line is the API credit a Max or Ultra plan drops into
+its Console organization each calendar month. Nothing reports the balance, so the
+tracker reckons it. Anthropic's cost report through the Admin API is the anchor,
+read at most once an hour from `ANTHROPIC_ADMIN_KEY` in `~/.keys/llm.env`, since
+the report itself only moves every four to twenty-four hours. OpenCode's local log
+carries the figure from the report's `data_refreshed_at` to now, and each new
+report absorbs what the log could not see. Without the key the line is local
+spend alone and is shown with a `~`.

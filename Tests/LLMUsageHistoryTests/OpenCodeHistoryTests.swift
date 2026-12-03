@@ -43,7 +43,8 @@ private struct OpenCodeFixture {
         var type = "assistant"
 
         /// Mirrors the blob OpenCode writes, including `reasoning` as a sibling of `output`. It
-        /// carries no `total`; the sum is left to the reader.
+        /// carries no `total`; the sum is left to the reader. A request finishes four seconds
+        /// after its row is created.
         static func assistant(
             at date: Date,
             provider: String,
@@ -52,14 +53,16 @@ private struct OpenCodeFixture {
             output: Int = 0,
             reasoning: Int = 0,
             cacheRead: Int = 0,
-            cacheWrite: Int = 0
+            cacheWrite: Int = 0,
+            cost: Double? = 0
         ) -> Row {
             let created = Int64(date.timeIntervalSince1970 * 1000)
+            let costJSON = cost.map { String($0) } ?? "null"
             let json = """
                 {"time":{"created":\(created),"completed":\(created + 4_000)},\
                 "model":{"id":"\(model)","providerID":"\(provider)","variant":"default"},\
                 "tokens":{"input":\(input),"output":\(output),"reasoning":\(reasoning),\
-                "cache":{"read":\(cacheRead),"write":\(cacheWrite)}}}
+                "cache":{"read":\(cacheRead),"write":\(cacheWrite)}},"cost":\(costJSON)}
                 """
             return Row(timeCreatedMilliseconds: created, json: json)
         }
@@ -160,6 +163,37 @@ private let noon = Date(timeIntervalSince1970: 1_780_000_000)
 
     #expect(history.tokens.input == 300)
     #expect(history.requests == 1)
+}
+
+// MARK: - Cost
+
+@Test func costSumsOneProvidersRequestsFinishedAfterTheInstant() async throws {
+    let hour = noon.addingTimeInterval(3_600)
+    let fixture = try OpenCodeFixture(rows: [
+        .assistant(at: noon, provider: "anthropic", model: "claude-opus-5-5", cost: 1.5),
+        .assistant(at: hour, provider: "anthropic", model: "claude-opus-5-5-fast", cost: 2.25),
+        .assistant(at: hour, provider: "deepseek", model: "deepseek-v4-pro", cost: 9),
+        .assistant(at: hour, provider: "anthropic", model: "claude-opus-5-5", cost: nil),
+        .user(at: hour)
+    ])
+    defer { fixture.cleanUp() }
+    let paths: @Sendable () throws -> [String] = { [fixture.databasePath] }
+
+    let beforeEverything = try await OpenCodeHistoryProvider.cost(providerID: "anthropic", since: noon.addingTimeInterval(-60), databasePaths: paths)
+    let halfPast = try await OpenCodeHistoryProvider.cost(providerID: "anthropic", since: noon.addingTimeInterval(1_800), databasePaths: paths)
+
+    #expect(beforeEverything == 3.75)
+    #expect(halfPast == 2.25)
+}
+
+@Test func costSumsAcrossDatabasesAndIsNothingWithoutOne() async throws {
+    let first = try OpenCodeFixture(rows: [.assistant(at: noon, provider: "anthropic", model: "m", cost: 0.2)])
+    let second = try OpenCodeFixture(rows: [.assistant(at: noon, provider: "anthropic", model: "m", cost: 0.05)])
+    defer { first.cleanUp(); second.cleanUp() }
+    let both: @Sendable () throws -> [String] = { [first.databasePath, second.databasePath] }
+
+    #expect(try await OpenCodeHistoryProvider.cost(providerID: "anthropic", since: noon.addingTimeInterval(-1), databasePaths: both) == 0.25)
+    #expect(try await OpenCodeHistoryProvider.cost(providerID: "anthropic", since: noon, databasePaths: { [] }) == nil)
 }
 
 // MARK: - Windowing and filtering

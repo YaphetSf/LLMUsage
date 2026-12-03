@@ -27,6 +27,9 @@ enum UsageExport {
         let text: String?
         let resetsAt: Date?
         let windowIsActive: Bool?
+        let usedAmount: Double?
+        let totalAmount: Double?
+        let isEstimated: Bool?
     }
 
     static func document(_ snapshots: [ProviderSnapshot], at date: Date) -> Document {
@@ -36,7 +39,9 @@ enum UsageExport {
                 Provider(id: snapshot.id, name: snapshot.displayName, plan: usage.plan, error: nil,
                          lines: usage.lines.map {
                              Line(label: $0.label, usedPercent: $0.percent, text: $0.text,
-                                  resetsAt: $0.resetsAt, windowIsActive: $0.windowIsActive)
+                                  resetsAt: $0.resetsAt, windowIsActive: $0.windowIsActive,
+                                  usedAmount: $0.amount?.used, totalAmount: $0.amount?.total,
+                                  isEstimated: $0.amount?.isEstimated)
                          })
             case .failure(let error):
                 Provider(id: snapshot.id, name: snapshot.displayName, plan: nil,

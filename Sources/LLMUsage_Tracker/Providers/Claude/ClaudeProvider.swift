@@ -8,10 +8,13 @@ struct ClaudeProvider: UsageProvider {
     private static let usageURL = URL(string: "https://api.anthropic.com/api/oauth/usage")!
     private let session: URLSession
     private let credentials: ClaudeCredentialStore
+    private let credits: ClaudeCredits
 
-    init(session: URLSession = .shared, credentials: ClaudeCredentialStore? = nil) {
+    init(session: URLSession = .shared, credentials: ClaudeCredentialStore? = nil,
+         credits: ClaudeCredits? = nil) {
         self.session = session
         self.credentials = credentials ?? ClaudeCredentialStore(session: session)
+        self.credits = credits ?? ClaudeCredits(session: session)
     }
 
     func fetchUsage() async throws -> Usage {
@@ -22,7 +25,13 @@ struct ClaudeProvider: UsageProvider {
             (data, response) = try await requestUsage(bearerToken: credential.accessToken)
         }
         _ = try validatedHTTPResponse(response, provider: displayName)
-        return try Self.mapResponse(data, plan: credential.plan)
+        var usage = try Self.mapResponse(data, plan: credential.plan)
+        // The plan's API credits ride under its subscription windows. A card that cannot
+        // reckon them still shows the windows.
+        if let credits = await credits.line(plan: credential.plan) {
+            usage.lines.append(credits)
+        }
+        return usage
     }
 
     private func requestUsage(bearerToken: String) async throws -> (Data, URLResponse) {

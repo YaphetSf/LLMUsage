@@ -16,6 +16,15 @@ import SQLite3
 /// Not `Sendable`: it wraps a C pointer and must not cross isolation domains. Callers open it,
 /// query, and drop it inside one function body.
 final class SQLiteReadOnlyDatabase {
+    /// A value bound to a `?` in the SQL, in the order the placeholders appear.
+    enum Value {
+        case integer(Int64)
+        case text(String)
+    }
+
+    /// `-1` cast to the destructor type SQLite expects: copy the bound text.
+    private static let transient: sqlite3_destructor_type = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
     private let handle: OpaquePointer
 
     init(path: String) throws {
@@ -43,7 +52,7 @@ final class SQLiteReadOnlyDatabase {
     /// `Row` borrows the statement and is only valid inside the closure, so it must not escape.
     func query(
         _ sql: String,
-        parameters: [Int64] = [],
+        parameters: [Value] = [],
         consume: (Row) -> Void
     ) throws {
         var statement: OpaquePointer?
@@ -55,7 +64,11 @@ final class SQLiteReadOnlyDatabase {
         defer { sqlite3_finalize(statement) }
 
         for (index, value) in parameters.enumerated() {
-            sqlite3_bind_int64(statement, Int32(index + 1), value)
+            switch value {
+            case .integer(let number): sqlite3_bind_int64(statement, Int32(index + 1), number)
+            // `SQLITE_TRANSIENT` makes SQLite take its own copy before the Swift string goes away.
+            case .text(let string): sqlite3_bind_text(statement, Int32(index + 1), string, -1, Self.transient)
+            }
         }
 
         while true {

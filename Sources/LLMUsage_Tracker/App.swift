@@ -488,6 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .success(let usage):
                 let plan = usage.plan.map { " [\($0)]" } ?? ""
                 let details = usage.lines.map { line in
+                    if let amount = line.amount { return "\(line.label)=\(amount.text(for: .remaining))" }
                     if let percent = line.percent { return "\(line.label)=\(percent)%" }
                     return "\(line.label)=\(line.text ?? "—")"
                 }.joined(separator: ", ")
