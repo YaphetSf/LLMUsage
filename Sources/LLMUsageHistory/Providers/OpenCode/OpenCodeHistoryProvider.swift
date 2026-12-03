@@ -6,6 +6,10 @@ import Foundation
 /// used with the user's own keys, and a scanner that filters to its hosted gateways reports nothing
 /// at all for a BYO-key user while their tokens sit right there in the same table.
 ///
+/// The rows are in `session_message`, the role in `type` and the model in `data.model`. OpenCode
+/// stopped writing its first `message` table in August 2026 without dropping it, so a reader left
+/// there finds the table, reads it without an error, and watches its window empty out row by row.
+///
 /// Unlike the Claude and Codex logs there is no dedup problem here: OpenCode assigns each assistant
 /// message one row with a stable id, and does not replay parent history into child sessions.
 public struct OpenCodeHistoryProvider: UsageHistoryProvider {
@@ -34,17 +38,19 @@ public struct OpenCodeHistoryProvider: UsageHistoryProvider {
         for path in paths {
             do {
                 let database = try SQLiteReadOnlyDatabase(path: path)
-                guard try database.hasTable("message") else { continue }
+                guard try database.hasTable("session_message") else {
+                    failures.append("\(path): no session_message table")
+                    continue
+                }
                 try database.query(Self.aggregateSQL, parameters: [cutoffMilliseconds]) { row in
                     guard let hour = row.string(0),
                           let day = row.string(1),
                           let provider = row.string(2),
                           let model = row.string(3)
                     else { return }
-                    // OpenCode writes reasoning as a bucket *beside* output, not inside it — its
-                    // own `tokens.total` only reconciles when reasoning is added on top. Folding it
-                    // into `output` here is what puts this provider on `TokenBreakdown`'s invariant;
-                    // without it every reasoning model silently undercounts.
+                    // OpenCode writes reasoning as a bucket *beside* output, not inside it. Folding
+                    // it into `output` here is what puts this provider on `TokenBreakdown`'s
+                    // invariant; without it every reasoning model silently undercounts.
                     let reasoning = row.int(6)
                     let tokens = TokenBreakdown(
                         input: row.int(4),
@@ -84,18 +90,18 @@ public struct OpenCodeHistoryProvider: UsageHistoryProvider {
     public static let aggregateSQL = """
         SELECT strftime('%Y-%m-%dT%H', time_created / 1000, 'unixepoch', 'localtime') AS hour,
                date(time_created / 1000, 'unixepoch', 'localtime') AS day,
-               json_extract(data, '$.providerID') AS provider,
-               json_extract(data, '$.modelID')    AS model,
+               json_extract(data, '$.model.providerID') AS provider,
+               json_extract(data, '$.model.id')       AS model,
                SUM(COALESCE(json_extract(data, '$.tokens.input'), 0)),
                SUM(COALESCE(json_extract(data, '$.tokens.output'), 0)),
                SUM(COALESCE(json_extract(data, '$.tokens.reasoning'), 0)),
                SUM(COALESCE(json_extract(data, '$.tokens.cache.read'), 0)),
                SUM(COALESCE(json_extract(data, '$.tokens.cache.write'), 0)),
                COUNT(*)
-        FROM message
+        FROM session_message
         WHERE time_created >= ?
+          AND type = 'assistant'
           AND json_valid(data)
-          AND json_extract(data, '$.role') = 'assistant'
           AND provider IS NOT NULL
           AND model IS NOT NULL
         GROUP BY hour, day, provider, model;
