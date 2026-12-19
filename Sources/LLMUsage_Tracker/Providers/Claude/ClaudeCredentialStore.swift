@@ -28,31 +28,38 @@ struct ClaudeCredentialStore: Sendable {
     let configDirectory: URL
     /// `nil` reads only the credentials file, as Claude Code does where there is no keychain.
     let keychain: ClaudeKeychainItem?
+    /// Claude Code's `.claude.json`, whose `oauthAccount` it refetches as it runs. The login
+    /// records its plan once, at sign-in, so an upgrade or downgrade only ever shows up here.
+    let profileFile: URL?
     private let session: URLSession
     private let now: @Sendable () -> Date
 
     init(
         configDirectory: URL,
         keychain: ClaudeKeychainItem?,
+        profileFile: URL? = nil,
         session: URLSession,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.configDirectory = configDirectory
         self.keychain = keychain
+        self.profileFile = profileFile
         self.session = session
         self.now = now
     }
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment, session: URLSession = .shared) {
         let custom = environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
-        let directory = custom.map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let directory = custom.map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".claude")
         self.init(
             configDirectory: directory,
             keychain: ClaudeKeychainItem(
                 service: Self.keychainService(configDirectory: custom),
                 account: Self.keychainAccount(environment)
             ),
+            // Claude Code keeps the file in the home folder unless `CLAUDE_CONFIG_DIR` moves it.
+            profileFile: (custom == nil ? home : directory).appendingPathComponent(".claude.json"),
             session: session
         )
     }
@@ -89,8 +96,17 @@ struct ClaudeCredentialStore: Sendable {
         let grant = try await requestGrant(refreshToken: refreshToken, scopes: stored.credential.scopes)
         let root = Self.merging(grant, into: stored.root, now: now())
         try save(root, to: stored.location)
-        guard let credential = Self.credential(from: root) else { throw UsageError.missingCredentials }
+        guard let credential = Self.credential(from: root, profile: profile()) else {
+            throw UsageError.missingCredentials
+        }
         return credential
+    }
+
+    private func profile() -> [String: Any]? {
+        guard let profileFile, let data = try? Data(contentsOf: profileFile),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return root["oauthAccount"] as? [String: Any]
     }
 
     private func adoptable(_ stored: Stored, replacing staleToken: String) -> Credential? {
@@ -157,24 +173,44 @@ struct ClaudeCredentialStore: Sendable {
         return merged
     }
 
-    static func credential(from root: [String: Any]) -> Credential? {
+    /// `profile` is the `oauthAccount` of Claude Code's `.claude.json`. Where it describes the
+    /// login's own organization its plan wins over the one the login recorded at sign-in.
+    static func credential(from root: [String: Any], profile: [String: Any]? = nil) -> Credential? {
         guard let oauth = root["claudeAiOauth"] as? [String: Any],
               let token = (oauth["accessToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !token.isEmpty
         else { return nil }
 
-        let subscription = (oauth["subscriptionType"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The 20x tier of a max subscription is sold as Ultra; the 5x tier is plain Max.
-        let isUltra = subscription == "max" && (oauth["rateLimitTier"] as? String)?.hasSuffix("_20x") == true
-        let plan = isUltra ? "Ultra" : (subscription ?? "").capitalized
+        let organization = oauth["organizationUuid"] as? String
+        let account = profile.flatMap { profile in
+            organization == nil || organization == profile["organizationUuid"] as? String ? profile : nil
+        }
+        let plan = planName(
+            subscription: Self.text(account?["organizationType"]) ?? Self.text(oauth["subscriptionType"]),
+            rateLimitTier: Self.text(account?["organizationRateLimitTier"]) ?? Self.text(oauth["rateLimitTier"])
+        )
         let refreshToken = (oauth["refreshToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Credential(
             accessToken: token,
             refreshToken: refreshToken,
             expiresAt: ProviderJSON.epochDate(oauth["expiresAt"], milliseconds: true),
             scopes: oauth["scopes"] as? [String] ?? [],
-            plan: plan.isEmpty ? nil : plan
+            plan: plan
         )
+    }
+
+    /// The name the plan is sold under. The profile spells a subscription `claude_max` where the
+    /// login spells it `max`, and the 20x tier of a max subscription is sold as Ultra.
+    static func planName(subscription: String?, rateLimitTier: String?) -> String? {
+        guard var subscription else { return nil }
+        if subscription.hasPrefix("claude_") { subscription.removeFirst("claude_".count) }
+        if subscription == "max", rateLimitTier?.hasSuffix("_20x") == true { return "Ultra" }
+        return subscription.isEmpty ? nil : subscription.capitalized
+    }
+
+    private static func text(_ value: Any?) -> String? {
+        let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
     }
 
     private enum Location {
@@ -192,8 +228,11 @@ struct ClaudeCredentialStore: Sendable {
     /// keychain (over SSH), leaving a dead keychain entry beside a live file.
     private func load() throws -> Stored {
         let fileURL = configDirectory.appendingPathComponent(".credentials.json")
-        let file = (try? Data(contentsOf: fileURL)).flatMap { Self.stored($0, at: .file(fileURL)) }
-        let keychained = keychain.flatMap { item in item.read().flatMap { Self.stored($0, at: .keychain(item)) } }
+        let profile = profile()
+        let file = (try? Data(contentsOf: fileURL)).flatMap { Self.stored($0, at: .file(fileURL), profile: profile) }
+        let keychained = keychain.flatMap { item in
+            item.read().flatMap { Self.stored($0, at: .keychain(item), profile: profile) }
+        }
         guard let keychained else {
             guard let file else { throw UsageError.missingCredentials }
             return file
@@ -209,9 +248,9 @@ struct ClaudeCredentialStore: Sendable {
         (file.expiresAt ?? .distantPast) > (keychain.expiresAt ?? .distantPast)
     }
 
-    private static func stored(_ data: Data, at location: Location) -> Stored? {
+    private static func stored(_ data: Data, at location: Location, profile: [String: Any]?) -> Stored? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let credential = credential(from: root)
+              let credential = credential(from: root, profile: profile)
         else { return nil }
         return Stored(root: root, location: location, credential: credential)
     }

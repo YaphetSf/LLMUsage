@@ -153,8 +153,8 @@ private struct OverviewProviderRow: View {
     var showsTrackingToggle = true
     let onChange: @MainActor @Sendable (Bool) -> Void
 
-    private var session: MetricLine? { usage?.lines.first { $0.label == "Session" } }
-    private var weekly: MetricLine? { usage?.lines.first { $0.label == "Weekly" } }
+    private var leading: MetricLine? { usage?.leading.flatMap { $0.label == "Weekly" ? nil : $0 } }
+    private var weekly: MetricLine? { usage?.weekly }
     private var usage: Usage? {
         if case .success(let u) = snapshot?.result { return u }
         return nil
@@ -175,7 +175,8 @@ private struct OverviewProviderRow: View {
             Spacer(minLength: 8)
             if isTracked {
                 VStack(alignment: .trailing, spacing: 3) {
-                    percentRow(label: "5h", metric: session)
+                    percentRow(label: leading.map { $0.label == "Session" ? "5h" : $0.label } ?? "5h",
+                               metric: leading)
                     percentRow(label: "1w", metric: weekly)
                 }
             }

@@ -17,6 +17,10 @@ final class Preferences: ObservableObject {
         didSet { write(usageDisplayMode.rawValue, AppPreferences.usageDisplayModeKey) }
     }
 
+    @Published var showsCredits: Bool {
+        didSet { write(showsCredits, AppPreferences.showsCreditsKey) }
+    }
+
     @Published var refreshFrequency: RefreshFrequency {
         didSet { write(refreshFrequency.rawValue, AppPreferences.refreshFrequencyKey) }
     }
@@ -34,6 +38,7 @@ final class Preferences: ObservableObject {
     init() {
         menuBarDisplayMode = AppPreferences.menuBarDisplayMode
         usageDisplayMode = AppPreferences.usageDisplayMode
+        showsCredits = AppPreferences.showsCredits
         refreshFrequency = AppPreferences.refreshFrequency
         accentChoice = AppPreferences.accentChoice
         disabledProviderIDs = AppPreferences.disabledProviderIDs

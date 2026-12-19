@@ -23,6 +23,26 @@ public struct Usage: Equatable, Sendable, Codable {
         self.plan = plan
         self.lines = lines
     }
+
+    /// The lines a card draws. A plan's API credits are the one line counted in units rather than
+    /// as a share of a window, and the one the user can hide.
+    public func lines(showingCredits: Bool) -> [MetricLine] {
+        showingCredits ? lines : lines.filter { $0.amount == nil }
+    }
+
+    /// The plan-wide weekly window.
+    public var weekly: MetricLine? { lines.first { $0.label == "Weekly" } }
+
+    /// The quota that runs out first, which every compact surface leads with: the 5-hour session
+    /// where the plan has one, otherwise the first narrower share of the week. Claude Ultra has
+    /// no session window and its Fable share is what binds.
+    public var leading: MetricLine? {
+        let quotas = lines.filter { $0.percent != nil && $0.amount == nil }
+        return quotas.first { $0.label == "Session" }
+            ?? quotas.first { $0.label != "Weekly" }
+            ?? quotas.first
+            ?? lines.first { $0.percent != nil }
+    }
 }
 
 /// A quota measured in units rather than percent — the dollars of API credit a plan grants, for

@@ -13,6 +13,7 @@ struct MenuBarSettingsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 PageHeader("Menu Bar")
                 modes
+                creditsCard
             }
             .padding(28)
             .frame(maxWidth: 640, alignment: .leading)
@@ -45,6 +46,26 @@ struct MenuBarSettingsView: View {
                 }
             }
         }
+    }
+}
+
+extension MenuBarSettingsView {
+    /// Whether the panel's cards draw the API credits a plan grants beside its windows.
+    fileprivate var creditsCard: some View {
+        HStack(spacing: 11) {
+            Text("API credits")
+                .font(.system(.headline, design: .rounded))
+                .foregroundStyle(.white)
+            Spacer(minLength: 12)
+            Toggle("", isOn: $preferences.showsCredits)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(Brand.active)
+                .accessibilityLabel("Show API credits")
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard()
     }
 }
 

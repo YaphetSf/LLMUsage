@@ -16,6 +16,7 @@ struct UsageDashboardView: View {
     let providers: [ProviderCardState]
     let displayMode: UsageDisplayMode
     let isRefreshing: Bool
+    var showsCredits = true
     var connectionError: String? = nil
     let onRefresh: () -> Void
     let onOpenSettings: () -> Void
@@ -40,7 +41,8 @@ struct UsageDashboardView: View {
                     ProviderCard(
                         provider: provider,
                         displayMode: displayMode,
-                        isRefreshing: isRefreshing
+                        isRefreshing: isRefreshing,
+                        showsCredits: showsCredits
                     )
                 }
             }
@@ -130,6 +132,7 @@ private struct ProviderCard: View {
     let provider: ProviderCardState
     let displayMode: UsageDisplayMode
     let isRefreshing: Bool
+    let showsCredits: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -176,7 +179,7 @@ private struct ProviderCard: View {
                     .foregroundStyle(.secondary)
             case .success(let usage):
                 VStack(spacing: 13) {
-                    ForEach(Array(usage.lines.enumerated()), id: \.offset) { _, line in
+                    ForEach(Array(usage.lines(showingCredits: showsCredits).enumerated()), id: \.offset) { _, line in
                         MetricRow(line: line, displayMode: displayMode)
                     }
                 }

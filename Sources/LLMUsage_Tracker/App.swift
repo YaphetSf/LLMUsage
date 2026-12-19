@@ -305,6 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             displayMode: AppPreferences.usageDisplayMode,
             isRefreshing: isRefreshing,
+            showsCredits: AppPreferences.showsCredits,
             connectionError: configuration.role == .client
                 ? AppPreferences.defaults.string(forKey: AppPreferences.serverConnectionErrorKey) : nil,
             onRefresh: { [weak self] in self?.refreshNow() },
@@ -369,10 +370,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let snapshot else { return ("…", nil, nil, false) }
         switch snapshot.result {
         case .success(let usage):
-            let sessionUsedPercent = usage.lines.first(where: { $0.label == "Session" })?.percent
-                ?? usage.lines.compactMap(\.percent).first
-            guard let sessionUsedPercent else { return ("—", nil, nil, false) }
-            let weeklyUsedPercent = usage.lines.first(where: { $0.label == "Weekly" })?.percent
+            guard let leading = usage.leading, let sessionUsedPercent = leading.percent else {
+                return ("—", nil, nil, false)
+            }
+            // A plan that reports the week alone has no second figure to show beside it.
+            let weeklyUsedPercent = leading.label == "Weekly" ? nil : usage.weekly?.percent
             let sessionDisplayPercent = displayMode.displayPercent(forUsed: sessionUsedPercent)
             let weeklyDisplayPercent = weeklyUsedPercent.map(displayMode.displayPercent(forUsed:))
             // The capacity bar takes its fill from the same perspective as the numbers:

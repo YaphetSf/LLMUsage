@@ -198,15 +198,39 @@ import Testing
     let usage = try ClaudeProvider.mapResponse(Data(#"""
     {
       "five_hour":{"utilization":7.4,"resets_at":"2026-08-26T12:00:00Z"},
-      "seven_day":{"utilization":42,"resets_at":"2026-08-30T12:00:00.000Z"},
-      "seven_day_sonnet":null
+      "seven_day":{"utilization":42,"resets_at":"2026-08-30T12:00:00.000Z"}
     }
-    """#.utf8), plan: "Ultra")
+    """#.utf8), plan: "Max")
 
-    #expect(usage.plan == "Ultra")
+    #expect(usage.plan == "Max")
     #expect(usage.lines.map(\.label) == ["Session", "Weekly"])
     #expect(usage.lines.map(\.percent) == [7, 42])
     #expect(usage.lines.allSatisfy { $0.resetsAt != nil })
+}
+
+/// Ultra as the usage endpoint reports it: no 5-hour session, and the week's Fable share among
+/// `limits`. Nothing here is keyed on the plan, so a downgrade redraws the card by itself.
+@Test func claudeDrawsTheWindowsThePlanReports() throws {
+    let usage = try ClaudeProvider.mapResponse(Data(#"""
+    {
+      "five_hour":null,
+      "seven_day":{"utilization":9.0,"resets_at":"2026-12-23T22:00:00+00:00"},
+      "seven_day_sonnet":null,
+      "limits":[
+        {"kind":"weekly_all","group":"weekly","percent":9,"resets_at":"2026-12-23T22:00:00+00:00","scope":null},
+        {"kind":"weekly_scoped","group":"weekly","percent":17,"resets_at":"2026-12-23T22:00:00+00:00",
+         "scope":{"model":{"id":null,"display_name":"Fable"},"surface":null},"scope_key":"fable"},
+        {"kind":"weekly_scoped","group":"weekly","percent":0,"resets_at":null,"scope":null,"scope_key":"opus"},
+        {"kind":"weekly_scoped","group":"weekly","percent":3,"scope":null}
+      ]
+    }
+    """#.utf8), plan: "Ultra")
+
+    #expect(usage.lines.map(\.label) == ["Weekly", "Fable", "Opus"])
+    #expect(usage.lines.map(\.percent) == [9, 17, 0])
+    #expect(usage.lines.map(\.windowIsActive) == [true, true, false])
+    #expect(usage.lines[1].resetsAt == usage.lines[0].resetsAt)
+    #expect(usage.leading?.label == "Fable")
 }
 
 @Test func codexClassifiesWeeklyWindowInPrimarySlot() throws {
@@ -481,4 +505,37 @@ import Testing
     // Glass Half Full drains toward empty; Glass Half Empty fills toward full.
     #expect(AppDelegate.compactPresentation(for: snapshot, displayMode: .remaining).percent == 60)
     #expect(AppDelegate.compactPresentation(for: snapshot, displayMode: .used).percent == 40)
+}
+
+@Test func menuBarLeadsWithTheQuotaThatRunsOutFirst() {
+    func figures(_ lines: [MetricLine]) -> [String?] {
+        let snapshot = ProviderSnapshot(id: "claude", displayName: "Claude",
+                                        result: .success(Usage(plan: nil, lines: lines)))
+        let presentation = AppDelegate.compactPresentation(for: snapshot, displayMode: .used)
+        return [presentation.value, presentation.secondaryValue]
+    }
+    let session = MetricLine(label: "Session", percent: 40)
+    let weekly = MetricLine(label: "Weekly", percent: 9)
+    let fable = MetricLine(label: "Fable", percent: 17)
+    let credits = MetricLine(label: "Credits", percent: 49, amount: UsageAmount(used: 98, total: 200))
+
+    #expect(figures([session, weekly, fable, credits]) == ["40%", "9%"])
+    // Ultra: no session window, so the model's share of the week takes its place.
+    #expect(figures([weekly, fable, credits]) == ["17%", "9%"])
+    // The week alone is one figure, never the same one twice.
+    #expect(figures([weekly, credits]) == ["9%", nil])
+    #expect(figures([credits]) == ["49%", nil])
+}
+
+@Test func hidingCreditsLeavesEveryWindowOnTheCard() {
+    let usage = Usage(plan: "Ultra", lines: [
+        MetricLine(label: "Weekly", percent: 9),
+        MetricLine(label: "Credits", percent: 49, amount: UsageAmount(used: 98, total: 200)),
+        // MiniMax's pay-as-you-go balance is its whole card, not a plan's credits.
+        MetricLine(label: "Credits", percent: 75, text: "25.00")
+    ])
+
+    #expect(usage.lines(showingCredits: true).count == 3)
+    #expect(usage.lines(showingCredits: false).map(\.amount) == [nil, nil])
+    #expect(usage.lines(showingCredits: false).map(\.percent) == [9, 75])
 }

@@ -125,6 +125,8 @@ public enum AppPreferences {
     /// Accounts the user turned off. Absent means tracked, so an account added in a future
     /// release starts tracked without a migration.
     public static let disabledProvidersKey = "disabledProviders"
+    /// Whether a card draws its plan's API credits. Absent means shown.
+    public static let showsCreditsKey = "showsCredits"
     public static let refreshFrequencyKey = "refreshIntervalMinutes"
     public static let defaultRefreshFrequency = RefreshFrequency.every5Minutes
     /// `nonisolated` because they are plain constants, not part of the `UserDefaults`-backed
@@ -154,6 +156,10 @@ public enum AppPreferences {
 
     public static var menuBarDisplayMode: MenuBarDisplayMode {
         defaults.string(forKey: menuBarDisplayModeKey).flatMap(MenuBarDisplayMode.init(rawValue:)) ?? defaultMenuBarDisplayMode
+    }
+
+    public static var showsCredits: Bool {
+        defaults.object(forKey: showsCreditsKey) as? Bool ?? true
     }
 
     public static var disabledProviderIDs: Set<String> {

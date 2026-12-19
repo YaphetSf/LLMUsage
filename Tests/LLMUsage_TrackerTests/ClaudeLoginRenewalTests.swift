@@ -103,6 +103,30 @@ struct ClaudeLoginRenewalTests {
         #expect(ClaudeCredentialStore.keychainAccount(["USER": "a b"]) == "claude-code-user")
     }
 
+    /// The login keeps the plan it was signed in under. Claude Code's refetched profile is where
+    /// a move between Max and Ultra shows, in either direction.
+    @Test func planFollowsTheRefetchedProfileOverTheLogin() {
+        func plan(login: [String: Any], profile: [String: Any]?) -> String? {
+            var oauth = login
+            oauth["accessToken"] = "token"
+            return ClaudeCredentialStore.credential(from: ["claudeAiOauth": oauth], profile: profile)?.plan
+        }
+        let max = ["subscriptionType": "max", "rateLimitTier": "default_claude_max_5x", "organizationUuid": "org"]
+        let ultra = ["subscriptionType": "max", "rateLimitTier": "default_claude_max_20x", "organizationUuid": "org"]
+        func profile(_ tier: String, organization: String = "org") -> [String: Any] {
+            ["organizationType": "claude_max", "organizationRateLimitTier": tier, "organizationUuid": organization]
+        }
+
+        #expect(plan(login: max, profile: nil) == "Max")
+        #expect(plan(login: ultra, profile: nil) == "Ultra")
+        #expect(plan(login: max, profile: profile("default_claude_max_20x")) == "Ultra")
+        #expect(plan(login: ultra, profile: profile("default_claude_max_5x")) == "Max")
+        // Another account's profile says nothing about this login.
+        #expect(plan(login: max, profile: profile("default_claude_max_20x", organization: "other")) == "Max")
+        #expect(plan(login: [:], profile: ["organizationType": "claude_pro"]) == "Pro")
+        #expect(plan(login: [:], profile: nil) == nil)
+    }
+
     @Test func fileLoginWrittenOverSSHSupersedesAnOlderKeychainEntry() {
         func credential(expiresAt: Date?) -> ClaudeCredentialStore.Credential {
             .init(accessToken: "token", refreshToken: nil, expiresAt: expiresAt, scopes: [], plan: nil)

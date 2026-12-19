@@ -58,3 +58,9 @@ the report itself only moves every four to twenty-four hours. OpenCode's local l
 carries the figure from the report's `data_refreshed_at` to now, and each new
 report absorbs what the log could not see. Without the key the line is local
 spend alone and is shown with a `~`.
+Menu Bar > API credits hides the line on this machine.
+
+The card draws whichever windows the usage endpoint reports, so it follows the plan: Max
+has a 5-hour `Session`, Ultra has none, and both carry the week's `Fable` share. The plan's
+name comes from the `oauthAccount` Claude Code refetches into `.claude.json`; the login
+itself keeps the plan it was signed in under.

@@ -52,24 +52,35 @@ struct ClaudeProvider: UsageProvider {
 
     static func mapResponse(_ data: Data, plan: String? = nil) throws -> Usage {
         let body = try ProviderJSON.object(data)
-        let fields = [
-            (key: "five_hour", label: "Session"),
-            (key: "seven_day", label: "Weekly"),
-            (key: "seven_day_sonnet", label: "Sonnet")
-        ]
-        let lines = fields.compactMap { field -> MetricLine? in
-            guard let window = body[field.key] as? [String: Any],
-                  let usedPercent = ProviderJSON.number(window["utilization"]),
-                  let percent = ProviderJSON.percent(usedPercent)
-            else { return nil }
-            return MetricLine(
-                label: field.label,
-                percent: percent,
-                text: nil,
-                resetsAt: ProviderJSON.iso8601Date(window["resets_at"]),
-                windowIsActive: usedPercent > 0
-            )
+        // Which windows exist is the plan's business: Ultra has no 5-hour session, Max and Ultra
+        // cap a model's share of the week. A window the response leaves out gets no line.
+        let windows = [(key: "five_hour", label: "Session"), (key: "seven_day", label: "Weekly")]
+        var lines = windows.compactMap { window in
+            (body[window.key] as? [String: Any]).flatMap {
+                line(label: window.label, usedPercent: $0["utilization"], resetsAt: $0["resets_at"])
+            }
+        }
+        // A share of the week reserved for one model, named as the usage page names it.
+        for limit in body["limits"] as? [[String: Any]] ?? [] where limit["kind"] as? String == "weekly_scoped" {
+            let model = (limit["scope"] as? [String: Any])?["model"] as? [String: Any]
+            guard let label = (model?["display_name"] as? String) ?? (limit["scope_key"] as? String)?.capitalized,
+                  let line = line(label: label, usedPercent: limit["percent"], resetsAt: limit["resets_at"])
+            else { continue }
+            lines.append(line)
         }
         return Usage(plan: plan, lines: lines)
+    }
+
+    private static func line(label: String, usedPercent: Any?, resetsAt: Any?) -> MetricLine? {
+        guard let usedPercent = ProviderJSON.number(usedPercent),
+              let percent = ProviderJSON.percent(usedPercent)
+        else { return nil }
+        return MetricLine(
+            label: label,
+            percent: percent,
+            text: nil,
+            resetsAt: ProviderJSON.iso8601Date(resetsAt),
+            windowIsActive: usedPercent > 0
+        )
     }
 }
